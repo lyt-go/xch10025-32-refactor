@@ -246,14 +246,35 @@ export function useWorkbench(moduleKey: () => string) {
     }
   }
 
+  function newClientRequestNo(): string {
+    const rnd = Array.from({ length: 12 }, () => '0123456789ABCDEF'[Math.floor(Math.random() * 16)]).join('')
+    return `REQ-WEB-${rnd}`
+  }
+
+  function lastRequestKey(id: number, action: string): string {
+    return `wb:${moduleKey()}:${id}:${action}`
+  }
+
   async function runAction(action: string, row: EntryRow) {
     errorMessage.value = ''
+    const entryId = Number(row.id)
+    // 同一动作的重试沿用原请求号，服务端据此回查原执行结果而非重复执行。
+    const storageKey = lastRequestKey(entryId, action)
+    let requestNo = localStorage.getItem(storageKey) ?? ''
+    if (!requestNo) {
+      requestNo = newClientRequestNo()
+      localStorage.setItem(storageKey, requestNo)
+    }
     try {
-      const result = await applyAction(meta.value.key, Number(row.id), action)
+      const result = await applyAction(meta.value.key, entryId, action, requestNo)
       if (!result.ok) throw new Error(result.message)
+      localStorage.removeItem(storageKey)
       await reload()
     } catch (error) {
-      errorMessage.value = error instanceof Error ? error.message : '操作失败'
+      // 连接中断时不清请求号：重开/重试仍能凭它回查服务端真正提交的状态。
+      errorMessage.value = error instanceof Error
+        ? `${error.message}（请求号 ${requestNo}，可在动作控制台回查）`
+        : '操作失败'
     }
   }
 

@@ -1,8 +1,13 @@
-"""模块服务基类：共享查询、登记、动作和统计骨架；支持跨模块数据验证。"""
+"""模块服务基类：共享查询、登记、动作和统计骨架；支持跨模块数据验证。
+
+动作统一交给 :mod:`app.services.action_layer`：基类只提供事务模块声明和
+默认执行钩子，物种登记、追踪设备在各自服务里覆盖钩子并收口跨模块校验。
+"""
 from __future__ import annotations
 
 from typing import Any
 
+from app.services.action_layer import ActionOutcome, action_service
 from app.store import store
 
 
@@ -98,9 +103,22 @@ class BaseModuleService:
                     errors.append(f"{field_name}「{value}」状态为「{current_status}」，需要状态为「{allowed}」")
         return errors
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(
+        self, entry_id: int, action: str, request_no: str | None = None
+    ) -> ActionOutcome:
+        """统一动作入口：经动作层的跨资源事务与执行结果台账处理。"""
+        return action_service.submit(self, entry_id, action, request_no)
+
+    def transaction_modules(self) -> tuple[str, ...]:
+        """本服务动作事务需要纳入同一快照的模块，默认仅自身模块。"""
+        return (self.MODULE,)
+
+    def execute_action(
+        self, entry_id: int, action: str
+    ) -> tuple[dict[str, Any] | None, str, list[dict[str, Any]]]:
+        """事务内执行，返回 (条目, 原消息, 存档校验名册)。"""
+        entry, message = self._run_action(entry_id, action)
+        return entry, message, []
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
